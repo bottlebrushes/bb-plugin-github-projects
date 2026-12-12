@@ -105,89 +105,84 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-async function getUnclonedRepos(bb: BbPluginApi, defaultParentDir: string): Promise<RepoItem[]> {
-  let allRepos: RepoItem[] = [];
+const GITHUB_REMOTE = /github\.com[/:]([^/]+)\/(.+?)(?:\.git)?\/?$/i;
 
+function parseGithubRemote(url: string): string | null {
+  const m = url.trim().match(GITHUB_REMOTE);
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : null;
+}
+
+async function originRepo(dir: string): Promise<string | null> {
   try {
-    const { stdout } = await runCmd("gh", [
-      "repo",
-      "list",
-      "--limit",
-      "100",
-      "--json",
-      "name,nameWithOwner,url,isPrivate,description,pushedAt",
-    ]);
-    allRepos = JSON.parse(stdout);
+    const { stdout } = await runCmd("git", ["-C", dir, "remote", "get-url", "origin"]);
+    return parseGithubRemote(stdout);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every repository the authenticated user can access (owned, collaborator, and
+ * organization member), minus repositories already registered as BB projects.
+ */
+async function getImportableRepos(bb: BbPluginApi): Promise<RepoItem[]> {
+  let allRepos: RepoItem[];
+  try {
+    const { stdout } = await execFileAsync(
+      "gh",
+      [
+        "api",
+        "--paginate",
+        "user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100",
+        "--jq",
+        ".[] | {name, nameWithOwner: .full_name, url: .html_url, isPrivate: .private, description, pushedAt: .pushed_at}",
+      ],
+      { env: DEFAULT_ENV, maxBuffer: 64 * 1024 * 1024 },
+    );
+    allRepos = stdout
+      .split("\n")
+      .filter((line) => line.trim())
+      .map((line) => repoItemSchema.parse(JSON.parse(line)));
   } catch (err) {
     bb.log.error("Failed to list GitHub repos via gh CLI", { error: String(err) });
     return [];
   }
 
-  const registeredRemotes = new Set<string>();
-  const registeredNames = new Set<string>();
-
+  const registered = new Set<string>();
   try {
-    const bbProjects = await bb.sdk.projects.list();
-    for (const p of bbProjects) {
-      registeredNames.add(p.name.toLowerCase());
-      if (p.gitRemoteUrl) {
-        const m = p.gitRemoteUrl.match(/github\.com[/:]([^/]+)\/([^/.]+)/i);
-        if (m) registeredRemotes.add(`${m[1]}/${m[2]}`.toLowerCase());
+    for (const p of await bb.sdk.projects.list()) {
+      const fromRemote = p.gitRemoteUrl ? parseGithubRemote(p.gitRemoteUrl) : null;
+      if (fromRemote) {
+        registered.add(fromRemote);
+        continue;
       }
       for (const s of p.sources || []) {
-        if (s.path) {
-          registeredNames.add(path.basename(s.path).toLowerCase());
-        }
+        const fromSource = s.path ? await originRepo(s.path) : null;
+        if (fromSource) registered.add(fromSource);
       }
     }
   } catch (err) {
     bb.log.warn("Could not inspect bb projects list", { error: String(err) });
   }
 
-  try {
-    const entries = await fs.readdir(defaultParentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        registeredNames.add(entry.name.toLowerCase());
-        const gitDir = path.join(defaultParentDir, entry.name, ".git");
-        if (await pathExists(gitDir)) {
-          try {
-            const { stdout } = await runCmd("git", [
-              "-C",
-              path.join(defaultParentDir, entry.name),
-              "remote",
-              "get-url",
-              "origin",
-            ]);
-            const m = stdout.trim().match(/github\.com[/:]([^/]+)\/([^/.]+)/i);
-            if (m) registeredRemotes.add(`${m[1]}/${m[2]}`.toLowerCase());
-          } catch {
-            // ignore missing origin
-          }
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
+  return allRepos.filter((r) => !registered.has(r.nameWithOwner.toLowerCase()));
+}
 
-  const orcaWorkspaces = "/home/daniel/orca/workspaces";
-  try {
-    const entries = await fs.readdir(orcaWorkspaces, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        registeredNames.add(entry.name.toLowerCase());
-      }
-    }
-  } catch {
-    // ignore
+/**
+ * Clones `nameWithOwner` into `dir`, or reuses `dir` when it already holds a clone
+ * of that repository. Throws when `dir` exists but is a different repository.
+ */
+async function ensureCheckout(nameWithOwner: string, dir: string): Promise<void> {
+  if (!(await pathExists(dir))) {
+    await runCmd("gh", ["repo", "clone", nameWithOwner, dir]);
+    return;
   }
-
-  return allRepos.filter((r) => {
-    const nameMatch = registeredNames.has(r.name.toLowerCase());
-    const remoteMatch = registeredRemotes.has(r.nameWithOwner.toLowerCase());
-    return !nameMatch && !remoteMatch;
-  });
+  const existing = await originRepo(dir);
+  if (existing !== nameWithOwner.toLowerCase()) {
+    throw new Error(
+      `${dir} already exists and is ${existing ? `a clone of ${existing}` : "not a clone of a GitHub repository"}; pass a different target directory for ${nameWithOwner}`,
+    );
+  }
 }
 
 export default async function plugin(bb: BbPluginApi) {
@@ -229,9 +224,7 @@ export default async function plugin(bb: BbPluginApi) {
     },
 
     async list_importable_repos() {
-      const { defaultProjectsDir } = await settings.get();
-      const parentDir = defaultProjectsDir || DEFAULT_PARENT_DIR;
-      const repos = await getUnclonedRepos(bb, parentDir);
+      const repos = await getImportableRepos(bb);
       return { repos };
     },
 
@@ -337,17 +330,13 @@ export default async function plugin(bb: BbPluginApi) {
 
       await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
 
-      const exists = await pathExists(resolvedPath);
+      await ensureCheckout(nameWithOwner, resolvedPath);
       let gitRemoteUrl = `https://github.com/${nameWithOwner}.git`;
-
-      if (!exists) {
-        await runCmd("gh", ["repo", "clone", nameWithOwner, resolvedPath]);
-        try {
-          const { stdout } = await runCmd("git", ["-C", resolvedPath, "remote", "get-url", "origin"]);
-          gitRemoteUrl = stdout.trim();
-        } catch {
-          // fallback
-        }
+      try {
+        const { stdout } = await runCmd("git", ["-C", resolvedPath, "remote", "get-url", "origin"]);
+        gitRemoteUrl = stdout.trim();
+      } catch {
+        // fallback
       }
 
       let hostId = "host_7ya5am2erm";
@@ -406,7 +395,7 @@ export default async function plugin(bb: BbPluginApi) {
       },
       {
         name: "available",
-        summary: "List available GitHub repositories that have not been cloned yet",
+        summary: "List GitHub repositories you can access that are not registered in BB yet",
         usage: "bb gh-project available",
       },
     ],
@@ -422,9 +411,9 @@ export default async function plugin(bb: BbPluginApi) {
             "  create <name> [--public] [--description <desc>] [--dir <path>]",
             "    Create a new repository on GitHub (defaults to private) and add it to BB",
             "  import <owner/repo> [--dir <path>]",
-            "    Clone an existing GitHub repository and register it in BB",
+            "    Clone an existing GitHub repository (or reuse an existing clone at the target) and register it in BB",
             "  available",
-            "    List uncloned GitHub repositories available to import",
+            "    List repositories you own, collaborate on, or reach through an organization that are not in BB yet",
             "  list",
             "    List existing BB projects and their repository remotes",
             "",
@@ -433,9 +422,7 @@ export default async function plugin(bb: BbPluginApi) {
       }
 
       if (sub === "available") {
-        const { defaultProjectsDir } = await settings.get();
-        const parentDir = defaultProjectsDir || DEFAULT_PARENT_DIR;
-        const repos = await getUnclonedRepos(bb, parentDir);
+        const repos = await getImportableRepos(bb);
         const lines = [`Available GitHub repositories to import (${repos.length}):`];
         for (const r of repos) {
           const privTag = r.isPrivate ? "[private]" : "[public]";
@@ -478,9 +465,10 @@ export default async function plugin(bb: BbPluginApi) {
 
         await fs.mkdir(path.dirname(resolvedPath), { recursive: true });
 
-        const exists = await pathExists(resolvedPath);
-        if (!exists) {
-          await runCmd("gh", ["repo", "clone", nameWithOwner, resolvedPath]);
+        try {
+          await ensureCheckout(nameWithOwner, resolvedPath);
+        } catch (err) {
+          return { exitCode: 1, stderr: `Error: ${err instanceof Error ? err.message : String(err)}\n` };
         }
 
         let hostId = "host_7ya5am2erm";

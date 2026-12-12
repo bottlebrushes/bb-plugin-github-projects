@@ -196,7 +196,7 @@ function CreateProjectModal() {
 }
 
 /**
- * 2. Import Modal: lists existing GitHub projects for connected accounts excluding already cloned ones.
+ * 2. Import Modal: lists every GitHub repository the user can access that is not yet a BB project.
  */
 function ImportProjectModal() {
   const rpc = useRpc<typeof rpcContract>();
@@ -296,7 +296,7 @@ function ImportProjectModal() {
             <div>
               <h2 className="text-sm font-semibold leading-none">Import from GitHub</h2>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Existing repositories from connected accounts (excluding already cloned projects).
+                Repositories you own, collaborate on, or reach through an organization (excluding BB projects).
               </p>
             </div>
           </div>
@@ -349,7 +349,7 @@ function ImportProjectModal() {
               </div>
             ) : filteredRepos.length === 0 ? (
               <div className="py-8 text-center text-xs text-muted-foreground">
-                {search ? "No matching repositories found." : "All repositories are already cloned and registered in BB."}
+                {search ? "No matching repositories found." : "Every accessible repository is already a BB project."}
               </div>
             ) : (
               filteredRepos.map((repo) => {
@@ -406,7 +406,7 @@ function ImportProjectModal() {
         </div>
 
         <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1">
-          <span>{filteredRepos.length} uncloned repositories available</span>
+          <span>{filteredRepos.length} repositories available to import</span>
           <button
             type="button"
             onClick={fetchRepos}

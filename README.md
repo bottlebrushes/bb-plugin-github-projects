@@ -6,7 +6,7 @@ Create and import GitHub repositories directly from BB's native project picker a
 
 - **Native Picker Integration**: Injects dedicated "New project on GitHub" and "Import from GitHub" options directly into BB's project dropdown.
 - **One-Line Project Creation**: Quickly create private GitHub repositories with auto-cloning and project registration.
-- **Account Repository Import**: Browse and import existing repositories from connected GitHub accounts, automatically filtering out already cloned or registered projects.
+- **Repository Import**: Browse and import every repository the GitHub CLI account can access (owned, collaborator, and organization repositories), hiding ones already registered as BB projects. Importing reuses an existing clone at the target folder.
 - **CLI & Agent Commands**: Manage projects via the `bb gh-project` CLI and agent skill.
 
 ## Screenshots
@@ -23,10 +23,10 @@ Create and import GitHub repositories directly from BB's native project picker a
 # Create a new repository on GitHub and register it in BB
 bb gh-project create <name> [--public] [--description <desc>] [--dir <path>]
 
-# Import an existing repository from your connected account
+# Import a repository you can access (reuses an existing clone of it at the target folder)
 bb gh-project import <owner/repo> [--dir <path>]
 
-# List repositories available for import (excluding already cloned)
+# List accessible repositories (owned, collaborator, organization) not yet registered in BB
 bb gh-project available
 
 # List all registered BB projects with their Git remotes

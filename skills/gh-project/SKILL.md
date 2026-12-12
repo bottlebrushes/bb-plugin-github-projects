@@ -12,8 +12,8 @@ Use `bb gh-project` to create GitHub repositories or import existing ones from c
 - `bb gh-project create <name> [--public] [--description <desc>] [--dir <path>]`
   Creates a new GitHub repository under the authenticated user (defaults to private), adds a README, clones it locally, registers it with BB, and links it in Orca.
 - `bb gh-project import <owner/repo> [--dir <path>]`
-  Clones an existing GitHub repository from connected accounts and registers it directly into BB.
+  Clones an existing GitHub repository and registers it in BB. If the target folder already holds a clone of that repository, it is registered as is; a folder holding a different repository is an error.
 - `bb gh-project available`
-  Lists existing GitHub repositories from connected accounts that have not been cloned or registered into BB yet.
+  Lists every repository the authenticated `gh` account can access (owned, collaborator, and organization repositories) that is not registered as a BB project yet.
 - `bb gh-project list`
   Lists all projects currently registered in BB with their local paths and GitHub remote URLs.

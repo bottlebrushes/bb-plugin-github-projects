@@ -15,8 +15,8 @@ The plugin connects with the GitHub CLI (`gh`) on the host to authenticate and m
 ## Commands
 
 - `bb gh-project create <name> [--public] [--description <desc>] [--dir <path>]` — Create a new GitHub repository and register it in BB.
-- `bb gh-project import <owner/repo> [--dir <path>]` — Clone an existing GitHub repository and add it to BB.
-- `bb gh-project available` — List uncloned GitHub repositories ready to import.
+- `bb gh-project import <owner/repo> [--dir <path>]` — Clone an existing GitHub repository (or reuse an existing clone of it at the target) and add it to BB.
+- `bb gh-project available` — List repositories you own, collaborate on, or reach through an organization that are not BB projects yet.
 - `bb gh-project list` — List all registered BB projects and their repository remotes.
 
 ## Requirements
